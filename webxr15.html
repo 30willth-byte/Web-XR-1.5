@@ -10,18 +10,19 @@
       AFRAME.registerComponent('hold-physics', {
         init: function () {
           this.isGrabbed = false;
+          this.releaseTime = 0;
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.2;
-            body.sleepTimeLimit = 0.4;
+            body.sleepSpeedLimit = 0.35;
+            body.sleepTimeLimit = 0.25;
           });
         },
 
-        tick: function () {
+        tick: function (time) {
           const body = this.el.body;
           if (!body) return;
 
@@ -38,13 +39,14 @@
             body.angularVelocity.set(0, 0, 0);
             body.force.set(0, 0, 0);
             body.torque.set(0, 0, 0);
+            return;
           }
 
           // Transition: Just Released
           if (!currentlyGrabbed && this.isGrabbed) {
             this.isGrabbed = false;
+            this.releaseTime = time;
 
-            // Sync final hand transform into CANNON body
             body.position.copy(this.el.object3D.position);
             body.quaternion.copy(this.el.object3D.quaternion);
             body.velocity.set(0, 0, 0);
@@ -56,27 +58,52 @@
             body.updateMassProperties();
             body.allowSleep = true;
             body.wakeUp();
+            return;
+          }
+
+          // Micro-jitter suppression when resting in a stack
+          if (!this.isGrabbed && body.type === CANNON.Body.DYNAMIC && body.sleepState !== CANNON.Body.SLEEPING) {
+            const timeSinceRelease = time - this.releaseTime;
+
+            // Clamp initial pop velocity if released slightly overlapping another block
+            if (timeSinceRelease < 150 && body.velocity.y > 0.15) {
+              body.velocity.y = 0.15;
+            }
+
+            const linSpeed = body.velocity.length();
+            const angSpeed = body.angularVelocity.length();
+
+            // Aggressively damp sub-millimeter rocking after initial drop settles
+            if (timeSinceRelease > 200 && linSpeed < 0.06 && angSpeed < 0.15) {
+              body.velocity.scale(0.5, body.velocity);
+              body.angularVelocity.scale(0.3, body.angularVelocity);
+
+              if (linSpeed < 0.01 && angSpeed < 0.02) {
+                body.velocity.set(0, 0, 0);
+                body.angularVelocity.set(0, 0, 0);
+                body.sleep();
+              }
+            }
           }
         }
       });
     </script>
   </head>
   <body>
-    <!-- Softer contactEquationStiffness (2e5) + 120Hz fixedTimeStep prevents micro-block jitter -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
       physics="
         gravity: -9.8;
-        friction: 0.9;
+        friction: 1.0;
         restitution: 0.0;
-        iterations: 25;
+        iterations: 40;
         allowSleep: true;
         fixedTimeStep: 0.00833;
         maxSubSteps: 10;
-        contactEquationStiffness: 2e5;
-        contactEquationRelaxation: 4;
+        contactEquationStiffness: 1.5e5;
+        contactEquationRelaxation: 5;
         frictionEquationStiffness: 1e6;
-        frictionEquationRelaxation: 4;
+        frictionEquationRelaxation: 5;
         debug: false;
       "
     >
@@ -113,7 +140,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 1.0; linearDamping: 0.3; angularDamping: 0.5;"
+        dynamic-body="mass: 1.0; linearDamping: 0.7; angularDamping: 0.92;"
       ></a-box>
 
       <a-box
@@ -125,7 +152,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 1.0; linearDamping: 0.3; angularDamping: 0.5;"
+        dynamic-body="mass: 1.0; linearDamping: 0.7; angularDamping: 0.92;"
       ></a-box>
 
       <a-box
@@ -137,7 +164,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 0.8; linearDamping: 0.3; angularDamping: 0.5;"
+        dynamic-body="mass: 0.8; linearDamping: 0.7; angularDamping: 0.92;"
       ></a-box>
     </a-scene>
   </body>
