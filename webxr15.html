@@ -11,14 +11,43 @@
         init: function () {
           this.isGrabbed = false;
           this.releaseTime = 0;
+          this.worldConfigured = false;
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
           this.el.addEventListener('body-loaded', () => {
             const body = this.el.body;
             body.allowSleep = true;
-            body.sleepSpeedLimit = 0.35;
-            body.sleepTimeLimit = 0.25;
+            body.sleepSpeedLimit = 0.6;
+            body.sleepTimeLimit = 0.2;
+
+            // Configure the underlying Cannon.js world directly once
+            if (!this.worldConfigured && body.world) {
+              this.worldConfigured = true;
+              const world = body.world;
+              world.allowSleep = true;
+              world.solver.iterations = 50;
+              world.solver.tolerance = 0.0001;
+              world.defaultContactMaterial.friction = 1.0;
+              world.defaultContactMaterial.restitution = 0.0;
+              world.defaultContactMaterial.contactEquationStiffness = 1e5;
+              world.defaultContactMaterial.contactEquationRelaxation = 6;
+              world.defaultContactMaterial.frictionEquationStiffness = 1e6;
+              world.defaultContactMaterial.frictionEquationRelaxation = 6;
+            }
+          });
+
+          // Wake up sleeping blocks if struck by a fast-moving or grabbed block
+          this.el.addEventListener('collide', (e) => {
+            const otherBody = e.detail.body;
+            const myBody = this.el.body;
+            if (!myBody || !otherBody) return;
+
+            const impactSpeed = otherBody.velocity.length();
+            if (impactSpeed > 0.25 && myBody.sleepState === CANNON.Body.SLEEPING) {
+              myBody.wakeUp();
+              this.releaseTime = performance.now();
+            }
           });
         },
 
@@ -61,26 +90,28 @@
             return;
           }
 
-          // Micro-jitter suppression when resting in a stack
+          // Eliminate micro-vibrations once a released block settles on the stack
           if (!this.isGrabbed && body.type === CANNON.Body.DYNAMIC && body.sleepState !== CANNON.Body.SLEEPING) {
             const timeSinceRelease = time - this.releaseTime;
 
-            // Clamp initial pop velocity if released slightly overlapping another block
-            if (timeSinceRelease < 150 && body.velocity.y > 0.15) {
-              body.velocity.y = 0.15;
+            // Prevent upward launch if fingers released slightly overlapping the block below
+            if (timeSinceRelease < 150 && body.velocity.y > 0.08) {
+              body.velocity.y = 0.08;
             }
 
             const linSpeed = body.velocity.length();
             const angSpeed = body.angularVelocity.length();
 
-            // Aggressively damp sub-millimeter rocking after initial drop settles
-            if (timeSinceRelease > 200 && linSpeed < 0.06 && angSpeed < 0.15) {
-              body.velocity.scale(0.5, body.velocity);
-              body.angularVelocity.scale(0.3, body.angularVelocity);
+            // Damp corner-rocking angular velocity and freeze into SLEEPING state
+            if (timeSinceRelease > 200 && linSpeed < 0.08 && angSpeed < 0.5) {
+              body.velocity.scale(0.25, body.velocity);
+              body.angularVelocity.scale(0.15, body.angularVelocity);
 
-              if (linSpeed < 0.01 && angSpeed < 0.02) {
+              if (linSpeed < 0.025 && angSpeed < 0.15) {
                 body.velocity.set(0, 0, 0);
                 body.angularVelocity.set(0, 0, 0);
+                body.force.set(0, 0, 0);
+                body.torque.set(0, 0, 0);
                 body.sleep();
               }
             }
@@ -96,14 +127,12 @@
         gravity: -9.8;
         friction: 1.0;
         restitution: 0.0;
-        iterations: 40;
+        iterations: 50;
         allowSleep: true;
         fixedTimeStep: 0.00833;
         maxSubSteps: 10;
-        contactEquationStiffness: 1.5e5;
-        contactEquationRelaxation: 5;
-        frictionEquationStiffness: 1e6;
-        frictionEquationRelaxation: 5;
+        contactEquationStiffness: 1e5;
+        contactEquationRelaxation: 6;
         debug: false;
       "
     >
@@ -140,7 +169,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 1.0; linearDamping: 0.7; angularDamping: 0.92;"
+        dynamic-body="mass: 1.0; linearDamping: 0.75; angularDamping: 0.95;"
       ></a-box>
 
       <a-box
@@ -152,7 +181,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 1.0; linearDamping: 0.7; angularDamping: 0.92;"
+        dynamic-body="mass: 1.0; linearDamping: 0.75; angularDamping: 0.95;"
       ></a-box>
 
       <a-box
@@ -164,7 +193,7 @@
         obb-collider
         grabbable
         hold-physics
-        dynamic-body="mass: 0.8; linearDamping: 0.7; angularDamping: 0.92;"
+        dynamic-body="mass: 0.8; linearDamping: 0.75; angularDamping: 0.95;"
       ></a-box>
     </a-scene>
   </body>
