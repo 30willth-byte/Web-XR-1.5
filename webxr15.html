@@ -12,6 +12,8 @@
           this.isGrabbed = false;
           this.releaseTime = 0;
           this.worldConfigured = false;
+
+          // Check both hands every frame to see if this entity is currently grabbed
           this.leftHand = document.querySelector('#leftHand');
           this.rightHand = document.querySelector('#rightHand');
 
@@ -21,7 +23,7 @@
             body.sleepSpeedLimit = 0.6;
             body.sleepTimeLimit = 0.2;
 
-            // Configure the underlying Cannon.js world directly once
+            // Soften Cannon.js contact stiffness directly so small blocks do not bounce off each other
             if (!this.worldConfigured && body.world) {
               this.worldConfigured = true;
               const world = body.world;
@@ -37,14 +39,13 @@
             }
           });
 
-          // Wake up sleeping blocks if struck by a fast-moving or grabbed block
+          // Wake up sleeping blocks when struck by another moving block
           this.el.addEventListener('collide', (e) => {
             const otherBody = e.detail.body;
             const myBody = this.el.body;
             if (!myBody || !otherBody) return;
 
-            const impactSpeed = otherBody.velocity.length();
-            if (impactSpeed > 0.25 && myBody.sleepState === CANNON.Body.SLEEPING) {
+            if (otherBody.velocity.length() > 0.25 && myBody.sleepState === CANNON.Body.SLEEPING) {
               myBody.wakeUp();
               this.releaseTime = performance.now();
             }
@@ -63,6 +64,7 @@
           if (currentlyGrabbed && !this.isGrabbed) {
             this.isGrabbed = true;
             body.wakeUp();
+            // CANNON.Body.KINEMATIC = 2 -> Physics system copies FROM object3D TO body
             body.type = CANNON.Body.KINEMATIC;
             body.velocity.set(0, 0, 0);
             body.angularVelocity.set(0, 0, 0);
@@ -76,6 +78,7 @@
             this.isGrabbed = false;
             this.releaseTime = time;
 
+            // Sync final hand transform into CANNON body
             body.position.copy(this.el.object3D.position);
             body.quaternion.copy(this.el.object3D.quaternion);
             body.velocity.set(0, 0, 0);
@@ -83,6 +86,7 @@
             body.force.set(0, 0, 0);
             body.torque.set(0, 0, 0);
 
+            // CANNON.Body.DYNAMIC = 1 -> Gravity takes over and recalculates inertia
             body.type = CANNON.Body.DYNAMIC;
             body.updateMassProperties();
             body.allowSleep = true;
@@ -90,11 +94,11 @@
             return;
           }
 
-          // Eliminate micro-vibrations once a released block settles on the stack
+          // Suppress micro-vibrations once a released block settles onto a stack
           if (!this.isGrabbed && body.type === CANNON.Body.DYNAMIC && body.sleepState !== CANNON.Body.SLEEPING) {
             const timeSinceRelease = time - this.releaseTime;
 
-            // Prevent upward launch if fingers released slightly overlapping the block below
+            // Clamp upward pop if fingers released slightly overlapping the block underneath
             if (timeSinceRelease < 150 && body.velocity.y > 0.08) {
               body.velocity.y = 0.08;
             }
@@ -102,7 +106,7 @@
             const linSpeed = body.velocity.length();
             const angSpeed = body.angularVelocity.length();
 
-            // Damp corner-rocking angular velocity and freeze into SLEEPING state
+            // Kill sub-millimeter corner rocking and lock body into SLEEPING state
             if (timeSinceRelease > 200 && linSpeed < 0.08 && angSpeed < 0.5) {
               body.velocity.scale(0.25, body.velocity);
               body.angularVelocity.scale(0.15, body.angularVelocity);
@@ -121,6 +125,7 @@
     </script>
   </head>
   <body>
+    <!-- Soft contact stiffness, 120Hz fixedTimeStep, and 50 solver iterations eliminate stack vibration -->
     <a-scene
       webxr="optionalFeatures: hand-tracking;"
       physics="
@@ -140,10 +145,10 @@
       <a-sky color="#14213d"></a-sky>
       <a-plane position="0 0 -2" rotation="-90 0 0" width="8" height="8" color="#2b2d42" static-body></a-plane>
 
-      <!-- Supply Table -->
+      <!-- Supply Table (Left/Center-Left: spans X from -0.625 to -0.075, Z from -0.775 to -0.225) -->
       <a-box position="-0.35 0.72 -0.5" width="0.55" height="0.05" depth="0.55" color="#8d99ae" static-body></a-box>
 
-      <!-- Target Build Pedestal -->
+      <!-- Target Build Pedestal (Right/Center-Right) -->
       <a-box position="0.30 0.72 -0.5" width="0.45" height="0.05" depth="0.45" color="#fca311" static-body></a-box>
       <a-text value="BUILD TOWER HERE" position="0.30 0.82 -0.7" align="center" width="1.2" color="#fca311"></a-text>
 
@@ -195,6 +200,12 @@
         hold-physics
         dynamic-body="mass: 0.8; linearDamping: 0.75; angularDamping: 0.95;"
       ></a-box>
+
+      <!-- Back Row of Blocks on Supply Table 
+		Create 3 additional blocks and position on the back of the 
+		supply table. Use the existing code to help with the
+		positioning -->
+
     </a-scene>
   </body>
 </html>
